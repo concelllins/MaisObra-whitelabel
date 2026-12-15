@@ -30,7 +30,7 @@ import {
 import { COVER_IMAGE_URL } from '../store/useObraStore';
 import { ROLE_LABELS_I18N, UI_COPY } from '../utils/i18n';
 import { DEFAULT_WHITE_LABEL_CONFIG } from '../utils/whitelabel';
-import { BrandMark } from './BrandMark';
+import { BrandLockup } from './BrandMark';
 
 const HERO_ARCHITECTURE_IMAGE = './src/assets/images/hero_login_architecture_1796146627711.jpg';
 
@@ -49,7 +49,7 @@ const LOGIN_HERO_COPY: Record<
   }
 > = {
   pt: {
-    eyebrow: 'Gestão Executiva de Canteiro · Portais Isolados',
+    eyebrow: 'Gestão de Obra · Portais Isolados',
     headline: 'Engenharia, custos e acompanhamento em um único padrão visual.',
     subtext:
       'Cada obra opera com credenciais independentes para Gestor, Construtor, Cliente e Visitante autorizado.',
@@ -219,7 +219,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
   const customHeroUrl = whiteLabel.loginHeroImageUrl?.trim() || HERO_ARCHITECTURE_IMAGE;
   const [heroErrorFallback, setHeroErrorFallback] = useState(false);
   const heroSrc = heroErrorFallback ? COVER_IMAGE_URL : customHeroUrl;
-  const brandName = whiteLabel.brandName?.trim() || 'ObraPro';
+  const brandName = whiteLabel.brandName?.trim() || 'MaisObra';
   const brandTagline = whiteLabel.brandTagline?.trim() || '';
   const resolvedEyebrow = whiteLabel.loginEyebrow?.trim() || heroCopy.eyebrow;
   const resolvedHeadline = whiteLabel.loginHeadline?.trim() || heroCopy.headline;
@@ -312,7 +312,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
       >
         <img
           src={heroSrc}
-          alt={`${brandName} — ${brandTagline || 'Gestão Executiva de Obras'}`}
+          alt={`${brandName} — ${brandTagline || 'Gestão de Obra'}`}
           referrerPolicy="no-referrer"
           onError={() => {
             if (!heroErrorFallback) setHeroErrorFallback(true);
@@ -330,25 +330,16 @@ export const LoginView: React.FC<LoginViewProps> = ({
 
         {/* Top Brand Lockup */}
         <header className="relative z-10 flex items-center justify-between gap-4">
-          <div className="flex items-center gap-3">
-            <BrandMark
-              className="h-9 w-9 shrink-0"
-              logoDataUrl={whiteLabel.logoDataUrl}
-              logoMarkStyle={whiteLabel.logoMarkStyle}
-              brandName={brandName}
-              inverted
-            />
-            <div className="leading-tight">
-              <span className="font-display text-xl font-bold tracking-tight text-white block">
-                {brandName}
-              </span>
-              {brandTagline && (
-                <span className="text-[11px] font-medium text-slate-300 block">
-                  {brandTagline}
-                </span>
-              )}
-            </div>
-          </div>
+          <BrandLockup
+            brandName={brandName}
+            brandTagline={brandTagline}
+            logoDataUrl={whiteLabel.logoDataUrl}
+            logoMarkStyle={whiteLabel.logoMarkStyle}
+            tone="light"
+            size="lg"
+            inverted
+            showTagline
+          />
           {whiteLabel.domainLabel?.trim() && (
             <span className="rounded-lg border border-white/15 bg-white/10 px-2.5 py-1 font-mono text-[11px] text-slate-200 backdrop-blur-xs">
               {whiteLabel.domainLabel.trim()}
@@ -399,16 +390,14 @@ export const LoginView: React.FC<LoginViewProps> = ({
       >
         {/* Top Utility Bar */}
         <div className="flex items-center justify-between gap-3">
-          <div className={`flex items-center gap-2.5 ${useSplitLayout ? 'hidden' : 'flex'}`}>
-            <BrandMark
-              className="h-7 w-7 shrink-0"
+          <div className={`flex items-center ${useSplitLayout ? 'hidden' : 'flex'}`}>
+            <BrandLockup
+              brandName={brandName}
               logoDataUrl={whiteLabel.logoDataUrl}
               logoMarkStyle={whiteLabel.logoMarkStyle}
-              brandName={brandName}
+              tone="dark"
+              size="md"
             />
-            <span className="font-display text-lg font-bold tracking-tight text-slate-900">
-              {brandName}
-            </span>
           </div>
 
           <div
@@ -476,7 +465,7 @@ export const LoginView: React.FC<LoginViewProps> = ({
             >
               <img
                 src={heroSrc}
-                alt={`${brandName} — ${brandTagline || 'Gestão Executiva de Obras'}`}
+                alt={`${brandName} — ${brandTagline || 'Gestão de Obra'}`}
                 referrerPolicy="no-referrer"
                 onError={() => {
                   if (!heroErrorFallback) setHeroErrorFallback(true);
@@ -724,7 +713,6 @@ export const LoginView: React.FC<LoginViewProps> = ({
                 <span>Reportar Bug / Erro</span>
               </button>
             )}
-            <span className="hidden sm:inline text-slate-500">{heroCopy.portalContext}</span>
           </div>
         </footer>
       </section>

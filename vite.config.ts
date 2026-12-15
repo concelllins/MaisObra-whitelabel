@@ -7,7 +7,7 @@ import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(({mode}) => {
   const env = loadEnv(mode, process.cwd(), '');
-  const wlBrandName = (env.VITE_WL_BRAND_NAME || '').trim() || 'ObraPro';
+  const wlBrandName = (env.VITE_WL_BRAND_NAME || '').trim() || 'MaisObra';
   const wlTagline = (env.VITE_WL_TAGLINE || '').trim() || 'Gestão de Obras e Canteiro';
   const wlRailColor = (env.VITE_WL_RAIL_COLOR || '').trim() || '#0b1220';
 

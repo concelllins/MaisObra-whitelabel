@@ -1,15 +1,11 @@
 import React, { useEffect, useState } from 'react';
 import {
-  AlertTriangle,
   Archive,
   ArchiveRestore,
   Building2,
   Camera,
   Check,
-  CheckCircle2,
   Copy,
-  Database,
-  Download,
   Eye,
   EyeOff,
   Globe,
@@ -48,11 +44,12 @@ import { ROLE_LABELS_I18N, UI_COPY } from '../utils/i18n';
 import { formatCurrency, formatNumber } from '../utils/format';
 import { DeviceProfile, getDeviceLabel } from '../hooks/useDeviceProfile';
 import { SupabaseCloudStatus } from '../store/useObraStore';
-import { SUPABASE_SCHEMA_SQL, SupabaseHealthResult, SupabaseSyncResult } from '../lib/supabaseRepository';
+import { SupabaseHealthResult, SupabaseSyncResult } from '../lib/supabaseRepository';
 import { computeProjectLaborSummary } from '../utils/viability';
 import { DEFAULT_WHITE_LABEL_CONFIG } from '../utils/whitelabel';
 import { PWAInstallButton } from './PWAInstallBanner';
 import { WhiteLabelStudioSection } from './WhiteLabelStudioSection';
+import { SupabaseConnectionPanel } from './SupabaseConnectionPanel';
 
 interface ConfiguracoesViewProps {
   project: ObraProject;
@@ -67,6 +64,11 @@ interface ConfiguracoesViewProps {
   deviceProfile: DeviceProfile;
   supabaseStatus: SupabaseCloudStatus;
   onTestSupabase: () => Promise<SupabaseHealthResult>;
+  onConfigureSupabase?: (
+    url: string,
+    anonKey: string
+  ) => Promise<{ ok: boolean; error?: string; health?: SupabaseHealthResult }>;
+  onClearSupabaseConfig?: () => Promise<SupabaseHealthResult>;
   onSyncSupabaseNow: () => Promise<SupabaseSyncResult>;
   onSupabaseLogin: (
     identifier: string,
@@ -210,6 +212,8 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({
   deviceProfile,
   supabaseStatus,
   onTestSupabase,
+  onConfigureSupabase,
+  onClearSupabaseConfig,
   onSyncSupabaseNow,
   onSupabaseLogin,
   onSupabaseRegister,
@@ -318,67 +322,6 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({
     }
   };
 
-  const [sbBusy, setSbBusy] = useState(false);
-  const [sbFeedback, setSbFeedback] = useState<{ type: 'ok' | 'err'; text: string } | null>(null);
-  const [copiedSql, setCopiedSql] = useState(false);
-  const [showSqlPreview, setShowSqlPreview] = useState(false);
-  const [sbAuthMode, setSbAuthMode] = useState<'login' | 'register'>('login');
-  const [sbName, setSbName] = useState(userProfile.nome || '');
-  const [sbEmail, setSbEmail] = useState(userProfile.email || '');
-  const [sbPassword, setSbPassword] = useState('');
-
-  const handleTestSupabaseConnection = async () => {
-    setSbBusy(true);
-    setSbFeedback(null);
-    try {
-      const res = await onTestSupabase();
-      if (!res.configured) {
-        setSbFeedback({ type: 'err', text: res.error || 'Supabase não configurado.' });
-      } else if (!res.tablesReady) {
-        setSbFeedback({
-          type: 'err',
-          text:
-            res.error ||
-            'Conectado ao projeto Supabase, mas as tabelas ainda precisam ser criadas via SQL.',
-        });
-      } else if (!res.multiUserReady) {
-        setSbFeedback({
-          type: 'err',
-          text:
-            'Banco conectado em modo básico. Execute o Script SQL atualizado abaixo para ativar a sincronização multi-usuário em tempo real entre todos os portais.',
-        });
-      } else {
-        setSbFeedback({
-          type: 'ok',
-          text: 'Conexão confirmada! Banco multi-usuário, tabelas relacionais e sincronização em tempo real prontos.',
-        });
-      }
-    } finally {
-      setSbBusy(false);
-    }
-  };
-
-  const handleManualSupabaseSync = async () => {
-    setSbBusy(true);
-    setSbFeedback(null);
-    try {
-      const res = await onSyncSupabaseNow();
-      if (res.ok) {
-        setSbFeedback({
-          type: 'ok',
-          text: 'Obras e configurações sincronizadas com o Supabase!',
-        });
-      } else {
-        setSbFeedback({
-          type: 'err',
-          text: res.error || 'Não foi possível sincronizar agora.',
-        });
-      }
-    } finally {
-      setSbBusy(false);
-    }
-  };
-
   const copyTextWithFallback = async (text: string): Promise<boolean> => {
     if (typeof navigator !== 'undefined' && navigator.clipboard?.writeText) {
       try {
@@ -407,72 +350,6 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({
       }
     }
     return false;
-  };
-
-  const handleCopySchemaSql = async () => {
-    const ok = await copyTextWithFallback(SUPABASE_SCHEMA_SQL);
-    if (ok) {
-      setCopiedSql(true);
-      setSbFeedback({
-        type: 'ok',
-        text: 'Script SQL copiado! Cole no SQL Editor do Supabase, clique em Run e depois em Testar Conexão.',
-      });
-      setTimeout(() => setCopiedSql(false), 3000);
-    } else {
-      setShowSqlPreview(true);
-      setSbFeedback({
-        type: 'err',
-        text: 'O navegador bloqueou a cópia automática. Use o botão "Baixar SQL (.sql)" ou copie manualmente abaixo.',
-      });
-    }
-  };
-
-  const handleDownloadSchemaSql = () => {
-    const blob = new Blob([SUPABASE_SCHEMA_SQL], { type: 'application/sql;charset=utf-8' });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = 'maisobra_schema.sql';
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  };
-
-  const handleSupabaseConnectAccount = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setSbBusy(true);
-    setSbFeedback(null);
-    try {
-      if (sbAuthMode === 'register') {
-        const res = await onSupabaseRegister(sbName.trim() || 'Gestor', sbEmail, sbPassword);
-        if (!res.ok) {
-          setSbFeedback({ type: 'err', text: res.error || 'Erro ao criar conta no Supabase.' });
-        } else if (res.needsEmailConfirm) {
-          setSbFeedback({
-            type: 'ok',
-            text: 'Conta criada! Confirme o e-mail enviado pelo Supabase e depois entre por aqui.',
-          });
-          setSbAuthMode('login');
-        } else {
-          setSbFeedback({
-            type: 'ok',
-            text: 'Conta conectada ao Supabase e dados sincronizados!',
-          });
-          setSbPassword('');
-        }
-      } else {
-        const res = await onSupabaseLogin(sbEmail, sbPassword, 'gestor');
-        if (!res.ok) {
-          setSbFeedback({ type: 'err', text: res.error || 'Falha ao entrar no Supabase.' });
-        } else {
-          setSbFeedback({ type: 'ok', text: 'Conectado ao Supabase com sucesso!' });
-          setSbPassword('');
-        }
-      }
-    } finally {
-      setSbBusy(false);
-    }
   };
 
   // Self password change state (for all logged-in portals)
@@ -777,17 +654,6 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({
             <p className="text-xs text-slate-500">{copy.settingsSubtitle}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2 shrink-0">
-            {isGestor && (
-              <button
-                type="button"
-                disabled={sbBusy}
-                onClick={() => void handleTestSupabaseConnection()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-blue-200 bg-blue-50 px-3.5 py-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 disabled:opacity-60 whitespace-nowrap shrink-0"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${sbBusy ? 'animate-spin' : ''}`} />
-                Testar Conexão Supabase
-              </button>
-            )}
             <button
               type="button"
               onClick={onResetAppSettings}
@@ -827,291 +693,17 @@ export const ConfiguracoesView: React.FC<ConfiguracoesViewProps> = ({
 
       {/* Banco de Dados na Nuvem (Supabase) — Visível apenas ao programador autenticado */}
       {devUnlocked && (
-        <section id="sec-cfg-cloud" className="rounded-xl border border-slate-200 bg-white p-6 space-y-5 scroll-mt-20">
-          <div className="flex flex-col gap-3 border-b border-slate-100 pb-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex items-start gap-3">
-              <Database className="mt-0.5 h-5 w-5 text-blue-700 shrink-0" />
-              <div>
-                <h2 className="text-sm font-semibold text-slate-900">
-                  Banco de Dados na Nuvem (Supabase)
-                </h2>
-                <p className="text-xs text-slate-500">
-                  Sincronização automática das obras, cronogramas, finanças e configurações em PostgreSQL
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2 shrink-0">
-              <button
-                type="button"
-                disabled={sbBusy}
-                onClick={() => void handleTestSupabaseConnection()}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 whitespace-nowrap"
-              >
-                <RefreshCw className={`h-3.5 w-3.5 ${sbBusy ? 'animate-spin' : ''}`} />
-                Testar Conexão
-              </button>
-              <button
-                type="button"
-                disabled={sbBusy || !supabaseStatus.configured}
-                onClick={() => void handleManualSupabaseSync()}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-blue-700 px-3.5 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-              >
-                <Database className="h-3.5 w-3.5" />
-                Sincronizar Agora
-              </button>
-            </div>
-          </div>
-
-          {/* Connection Summary Grid */}
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-1">
-              <span className="block text-[11px] font-medium text-slate-500">Projeto Conectado</span>
-              <p className="font-mono text-xs font-semibold text-slate-900 break-all">
-                {supabaseStatus.url || 'Não configurado'}
-              </p>
-              {supabaseStatus.lastSyncAt && (
-                <p className="text-[11px] text-slate-500 tabular-nums">
-                  Última sincronização:{' '}
-                  {new Date(supabaseStatus.lastSyncAt).toLocaleTimeString('pt-BR', {
-                    hour: '2-digit',
-                    minute: '2-digit',
-                    second: '2-digit',
-                  })}
-                </p>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-1">
-              <span className="block text-[11px] font-medium text-slate-500">Tabelas & Esquema SQL</span>
-              {supabaseStatus.multiUserReady ? (
-                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  Prontas · Multi-Usuário &amp; Tempo Real
-                </p>
-              ) : supabaseStatus.tablesReady === true ? (
-                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Modo básico (SQL de atualização disponível)
-                </p>
-              ) : supabaseStatus.tablesReady === false ? (
-                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-amber-800">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Pendentes ({supabaseStatus.missingTables.join(', ') || 'SQL não executado'})
-                </p>
-              ) : (
-                <p className="text-xs font-medium text-slate-600">Verificando conexão...</p>
-              )}
-            </div>
-
-            <div className="rounded-lg border border-slate-200 bg-slate-50 p-3.5 space-y-1">
-              <span className="block text-[11px] font-medium text-slate-500">Sincronização &amp; Conta</span>
-              {supabaseStatus.isAuthenticated ? (
-                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700 truncate max-w-full">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  <span className="truncate">{supabaseStatus.userEmail || 'Autenticada'}</span>
-                </p>
-              ) : supabaseStatus.portalCloudConnected ? (
-                <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-700">
-                  <CheckCircle2 className="h-4 w-4 shrink-0" />
-                  Portal Conectado {supabaseStatus.realtimeConnected ? 'em Tempo Real' : 'na Nuvem'}
-                </p>
-              ) : (
-                <p className="text-xs font-medium text-slate-700">
-                  Sessão local (execute o SQL ou conecte abaixo)
-                </p>
-              )}
-              {supabaseStatus.realtimeConnected && (
-                <p className="text-[11px] font-medium text-emerald-700">
-                  Realtime ativo entre todos os usuários
-                </p>
-              )}
-            </div>
-          </div>
-
-          {sbFeedback && (
-            <div
-              className={`rounded-lg border px-4 py-3 text-xs font-medium ${
-                sbFeedback.type === 'ok'
-                  ? 'border-emerald-200 bg-emerald-50 text-emerald-800'
-                  : 'border-red-200 bg-red-50 text-red-700'
-              }`}
-            >
-              {sbFeedback.text}
-            </div>
-          )}
-
-          {/* SQL Table Creation / Upgrade / Reference Box */}
-          {supabaseStatus.configured && (
-            <div
-              className={`rounded-xl border p-4 space-y-3 ${
-                !supabaseStatus.tablesReady || !supabaseStatus.multiUserReady
-                  ? 'border-amber-200 bg-amber-50'
-                  : 'border-slate-200 bg-slate-50'
-              }`}
-            >
-              <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div className="space-y-1">
-                  <p
-                    className={`text-xs font-semibold ${
-                      !supabaseStatus.tablesReady || !supabaseStatus.multiUserReady
-                        ? 'text-amber-900'
-                        : 'text-slate-900'
-                    }`}
-                  >
-                    {supabaseStatus.tablesReady === false
-                      ? 'Crie as tabelas no seu painel Supabase para gravar os dados'
-                      : !supabaseStatus.multiUserReady
-                        ? 'Atualização do Banco de Dados disponível (Multi-Usuário & Tempo Real)'
-                        : 'Script SQL Completo do Banco Relacional (19 tabelas + 12 views + Realtime)'}
-                  </p>
-                  <p
-                    className={`text-xs ${
-                      !supabaseStatus.tablesReady || !supabaseStatus.multiUserReady
-                        ? 'text-amber-800'
-                        : 'text-slate-600'
-                    }`}
-                  >
-                    {!supabaseStatus.tablesReady || !supabaseStatus.multiUserReady ? (
-                      <>
-                        No painel do Supabase, acesse <strong>SQL Editor &rarr; New query</strong>, cole o script e clique em <strong>Run</strong>. Depois clique em <strong>Testar Conexão</strong>.
-                      </>
-                    ) : (
-                      <>
-                        Sincronizando automaticamente: etapas, colaboradores, faltas, dias parados, RDOs, financeiro, compras, estoque, perdas, assinaturas e propostas.
-                      </>
-                    )}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => setShowSqlPreview((s) => !s)}
-                    className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    {showSqlPreview ? 'Ocultar SQL' : 'Ver SQL Completo'}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handleDownloadSchemaSql}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 hover:bg-slate-50 whitespace-nowrap"
-                  >
-                    <Download className="h-3.5 w-3.5" />
-                    Baixar SQL (.sql)
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => void handleCopySchemaSql()}
-                    className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-3.5 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 whitespace-nowrap"
-                  >
-                    {copiedSql ? <Check className="h-3.5 w-3.5 text-emerald-400" /> : <Copy className="h-3.5 w-3.5" />}
-                    {copiedSql ? 'SQL Copiado!' : 'Copiar SQL Completo'}
-                  </button>
-                </div>
-              </div>
-
-              {showSqlPreview && (
-                <pre className="max-h-72 overflow-auto rounded-lg border border-slate-200 bg-white p-3 font-mono text-[11px] text-slate-800">
-                  {SUPABASE_SCHEMA_SQL}
-                </pre>
-              )}
-            </div>
-          )}
-
-          {/* Inline Supabase Account Link Form (when logged in locally without Supabase Auth) */}
-          {supabaseStatus.configured && !supabaseStatus.isAuthenticated && (
-            <form
-              onSubmit={handleSupabaseConnectAccount}
-              className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3"
-            >
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h3 className="text-xs font-semibold text-slate-900">
-                    Vincular Conta de Gestor ao Supabase
-                  </h3>
-                  <p className="text-[11px] text-slate-500">
-                    Entre ou crie sua conta por e-mail para sincronizar suas obras atuais na nuvem.
-                  </p>
-                </div>
-                <div className="inline-flex items-center rounded-lg border border-slate-200 bg-white p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setSbAuthMode('login')}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                      sbAuthMode === 'login' ? 'bg-blue-700 text-white' : 'text-slate-600'
-                    }`}
-                  >
-                    Entrar
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setSbAuthMode('register')}
-                    className={`rounded-md px-2.5 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                      sbAuthMode === 'register' ? 'bg-blue-700 text-white' : 'text-slate-600'
-                    }`}
-                  >
-                    Criar Conta
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                {sbAuthMode === 'register' && (
-                  <div>
-                    <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                      Nome Completo
-                    </label>
-                    <input
-                      type="text"
-                      required
-                      value={sbName}
-                      onChange={(e) => setSbName(e.target.value)}
-                      placeholder="Seu nome"
-                      className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-                    />
-                  </div>
-                )}
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                    E-mail Supabase
-                  </label>
-                  <input
-                    type="email"
-                    required
-                    value={sbEmail}
-                    onChange={(e) => setSbEmail(e.target.value)}
-                    placeholder="seu@email.com"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-                <div>
-                  <label className="mb-1 block text-[11px] font-medium text-slate-600">
-                    Senha (mín. 6 caracteres)
-                  </label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={sbPassword}
-                    onChange={(e) => setSbPassword(e.target.value)}
-                    placeholder="••••••"
-                    className="w-full rounded-lg border border-slate-200 bg-white px-3 py-2 text-xs focus:border-blue-600 focus:outline-none"
-                  />
-                </div>
-              </div>
-
-              <div className="flex justify-end">
-                <button
-                  type="submit"
-                  disabled={sbBusy}
-                  className="rounded-lg bg-blue-700 px-4 py-2 text-xs font-semibold text-white hover:bg-blue-800 disabled:opacity-60 whitespace-nowrap"
-                >
-                  {sbAuthMode === 'register' ? 'Criar Conta e Conectar' : 'Conectar Conta'}
-                </button>
-              </div>
-            </form>
-          )}
-        </section>
+        <SupabaseConnectionPanel
+          supabaseStatus={supabaseStatus}
+          defaultUserName={userProfile.nome}
+          defaultUserEmail={userProfile.email}
+          onTestSupabase={onTestSupabase}
+          onConfigureSupabase={onConfigureSupabase}
+          onClearSupabaseConfig={onClearSupabaseConfig}
+          onSyncSupabaseNow={onSyncSupabaseNow}
+          onSupabaseLogin={onSupabaseLogin}
+          onSupabaseRegister={onSupabaseRegister}
+        />
       )}
 
       {/* Top Grid: Editable User Data + Summarized Project Parameters */}

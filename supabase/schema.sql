@@ -291,14 +291,22 @@ create table if not exists public.obras (
   responsavel_tecnico text not null default '',
   area_total_prevista numeric not null default 0,
   orcamento_total_previsto numeric not null default 0,
+  valor_por_m2_previsto numeric,
+  valor_m2_mao_de_obra_contrato numeric,
+  custos_adicionais numeric not null default 0,
   custo_estimado_mao_de_obra numeric,
   percentual_mao_de_obra numeric,
+  custo_estimado_materiais numeric,
+  percentual_materiais numeric,
+  outros_custos_previstos numeric not null default 0,
+  aportes_recebidos_manual numeric,
   data_inicio date,
   data_previsao_fim date,
   capa_url text,
   apenas_gestor_edita_diario boolean not null default true,
   arquivada boolean not null default false,
   arquivada_em timestamptz,
+  viabilidade_config jsonb not null default '{}'::jsonb,
   auto_report_config jsonb not null default '{}'::jsonb,
   push_preferences jsonb not null default '{}'::jsonb,
   data jsonb not null default '{}'::jsonb,
@@ -328,14 +336,22 @@ alter table public.obras
   add column if not exists responsavel_tecnico text not null default '',
   add column if not exists area_total_prevista numeric not null default 0,
   add column if not exists orcamento_total_previsto numeric not null default 0,
+  add column if not exists valor_por_m2_previsto numeric,
+  add column if not exists valor_m2_mao_de_obra_contrato numeric,
+  add column if not exists custos_adicionais numeric not null default 0,
   add column if not exists custo_estimado_mao_de_obra numeric,
   add column if not exists percentual_mao_de_obra numeric,
+  add column if not exists custo_estimado_materiais numeric,
+  add column if not exists percentual_materiais numeric,
+  add column if not exists outros_custos_previstos numeric not null default 0,
+  add column if not exists aportes_recebidos_manual numeric,
   add column if not exists data_inicio date,
   add column if not exists data_previsao_fim date,
   add column if not exists capa_url text,
   add column if not exists apenas_gestor_edita_diario boolean not null default true,
   add column if not exists arquivada boolean not null default false,
   add column if not exists arquivada_em timestamptz,
+  add column if not exists viabilidade_config jsonb not null default '{}'::jsonb,
   add column if not exists auto_report_config jsonb not null default '{}'::jsonb,
   add column if not exists push_preferences jsonb not null default '{}'::jsonb,
   add column if not exists data jsonb not null default '{}'::jsonb,
@@ -380,6 +396,7 @@ create table if not exists public.obra_etapas (
   valor_orcado numeric not null default 0,
   valor_mao_de_obra numeric not null default 0,
   valor_material numeric not null default 0,
+  valor_outros_custos numeric not null default 0,
   percentual_orcamento numeric,
   data_inicio date,
   data_fim date,
@@ -391,7 +408,8 @@ create table if not exists public.obra_etapas (
 );
 alter table public.obra_etapas
   add column if not exists valor_mao_de_obra numeric not null default 0,
-  add column if not exists valor_material numeric not null default 0;
+  add column if not exists valor_material numeric not null default 0,
+  add column if not exists valor_outros_custos numeric not null default 0;
 create index if not exists idx_obra_etapas_obra on public.obra_etapas (obra_id, ordem);
 
 -- 6.3 Lançamentos Financeiros
@@ -795,14 +813,22 @@ begin
   new.responsavel_tecnico := coalesce(new.data->>'responsavelTecnico', new.responsavel_tecnico, '');
   new.area_total_prevista := public.safe_numeric(new.data->>'areaTotalPrevista', coalesce(new.area_total_prevista, 0));
   new.orcamento_total_previsto := public.safe_numeric(new.data->>'orcamentoTotalPrevisto', coalesce(new.orcamento_total_previsto, 0));
+  new.valor_por_m2_previsto := public.safe_numeric(new.data->>'valorPorM2Previsto', null);
+  new.valor_m2_mao_de_obra_contrato := public.safe_numeric(new.data->>'valorM2MaoDeObraContrato', null);
+  new.custos_adicionais := public.safe_numeric(new.data->>'custosAdicionais', coalesce(new.custos_adicionais, 0));
   new.custo_estimado_mao_de_obra := public.safe_numeric(new.data->>'custoEstimadoMaoDeObra', null);
   new.percentual_mao_de_obra := public.safe_numeric(new.data->>'percentualMaoDeObra', null);
+  new.custo_estimado_materiais := public.safe_numeric(new.data->>'custoEstimadoMateriais', null);
+  new.percentual_materiais := public.safe_numeric(new.data->>'percentualMateriais', null);
+  new.outros_custos_previstos := public.safe_numeric(new.data->>'outrosCustosPrevistos', coalesce(new.outros_custos_previstos, 0));
+  new.aportes_recebidos_manual := public.safe_numeric(new.data->>'aportesRecebidosManual', null);
   new.data_inicio := public.safe_date(new.data->>'dataInicio');
   new.data_previsao_fim := public.safe_date(new.data->>'dataPrevisaoFim');
   new.capa_url := coalesce(new.data->>'capaUrl', new.capa_url);
   new.apenas_gestor_edita_diario := public.safe_boolean(new.data->>'apenasGestorEditaDiario', true);
   new.arquivada := public.safe_boolean(new.data->>'arquivada', coalesce(new.arquivada, false));
   new.arquivada_em := public.safe_timestamptz(new.data->>'arquivadaEm');
+  new.viabilidade_config := public.safe_jsonb_object(new.data->'viabilidadeConfig');
   new.auto_report_config := public.safe_jsonb_object(new.data->'autoReportConfig');
   new.push_preferences := public.safe_jsonb_object(new.data->'pushPreferences');
   return new;
@@ -894,7 +920,7 @@ begin
     delete from public.obra_etapas where obra_id = new.id;
     insert into public.obra_etapas (
       id, obra_id, ordem, nome, unidade, metragem_prevista, metragem_executada,
-      valor_orcado, valor_mao_de_obra, valor_material, percentual_orcamento,
+      valor_orcado, valor_mao_de_obra, valor_material, valor_outros_custos, percentual_orcamento,
       data_inicio, data_fim, data_real_inicio, data_real_fim,
       andamento_semanal, responsavel, status
     )
@@ -909,6 +935,7 @@ begin
       public.safe_numeric(e.val->>'valorOrcado', 0),
       public.safe_numeric(e.val->>'valorMaoDeObra', 0),
       public.safe_numeric(e.val->>'valorMaterial', 0),
+      public.safe_numeric(e.val->>'valorOutrosCustos', 0),
       public.safe_numeric(e.val->>'percentualOrcamento', null),
       public.safe_date(e.val->>'dataInicio'),
       public.safe_date(e.val->>'dataFim'),
@@ -930,6 +957,7 @@ begin
       valor_orcado = excluded.valor_orcado,
       valor_mao_de_obra = excluded.valor_mao_de_obra,
       valor_material = excluded.valor_material,
+      valor_outros_custos = excluded.valor_outros_custos,
       percentual_orcamento = excluded.percentual_orcamento,
       data_inicio = excluded.data_inicio,
       data_fim = excluded.data_fim,
@@ -1788,7 +1816,7 @@ begin
 
   if p_role = 'gestor' then
     select coalesce(jsonb_agg(
-      jsonb_set(o.data, '{_syncVersion}', to_jsonb(o.sync_version), true)
+      jsonb_set(public.safe_jsonb_object(o.data), '{_syncVersion}', to_jsonb(o.sync_version), true)
       order by o.created_at asc
     ), '[]'::jsonb)
     into v_projects
@@ -2571,6 +2599,12 @@ begin
       v_merged := jsonb_set(v_merged, '{colaboradores}', v_clean_obra->'colaboradores', true);
     end if;
 
+    if (not v_partial or 'faltasManuaisDiario' = any(p_changed_keys))
+       and (public.safe_boolean(v_perms->>'gerenciarEquipe', false) or public.safe_boolean(v_perms->>'registrarDiario', false))
+       and jsonb_typeof(v_clean_obra->'faltasManuaisDiario') = 'array' then
+      v_merged := jsonb_set(v_merged, '{faltasManuaisDiario}', v_clean_obra->'faltasManuaisDiario', true);
+    end if;
+
     if (not v_partial or 'diasParados' = any(p_changed_keys))
        and (public.safe_boolean(v_perms->>'registrarDiario', false) or public.safe_boolean(v_perms->>'editarEtapas', false))
        and jsonb_typeof(v_clean_obra->'diasParados') = 'array' then
@@ -2878,8 +2912,11 @@ select
   o.responsavel_tecnico,
   o.area_total_prevista as area_total_prevista_m2,
   o.orcamento_total_previsto,
+  coalesce(o.custos_adicionais, 0) as custos_adicionais,
   coalesce(o.custo_estimado_mao_de_obra, 0) as custo_estimado_mao_de_obra,
   coalesce(o.percentual_mao_de_obra, 0) as percentual_mao_de_obra,
+  coalesce(o.custo_estimado_materiais, 0) as custo_estimado_materiais,
+  coalesce(o.outros_custos_previstos, 0) as outros_custos_previstos,
   o.data_inicio,
   o.data_previsao_fim,
   (select count(*) from public.obra_etapas e where e.obra_id = o.id) as total_etapas,
@@ -2905,6 +2942,7 @@ select
   e.valor_orcado,
   e.valor_mao_de_obra,
   e.valor_material,
+  e.valor_outros_custos,
   e.percentual_orcamento,
   e.data_inicio as data_inicio_prevista,
   e.data_fim as data_fim_prevista,

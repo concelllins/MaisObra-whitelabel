@@ -39,7 +39,14 @@ import {
 import { todayISO } from '../utils/format';
 import { DEFAULT_WHITE_LABEL_CONFIG, mergeWhiteLabelConfig } from '../utils/whitelabel';
 import { computeProjectFinancialSummary, roundTwo } from '../utils/viability';
-import { configuredSupabaseUrl, isSupabaseConfigured, supabase } from '../lib/supabase';
+import {
+  clearRuntimeSupabaseConfig,
+  getSupabaseClient,
+  getSupabaseConfigInfo,
+  setRuntimeSupabaseConfig,
+  subscribeSupabaseConfigChange,
+} from '../lib/supabase';
+import { SupabaseConfigSource } from '../utils/supabaseConnection';
 import {
   changeOwnPasswordInSupabase,
   checkSupabaseHealth,
@@ -68,8 +75,14 @@ import {
 
 export interface SupabaseCloudStatus {
   configured: boolean;
+  source: SupabaseConfigSource;
+  hasEnvConfig: boolean;
+  hasRuntimeOverride: boolean;
   url: string;
   userEmail: string | null;
+  authReachable: boolean;
+  workspaceInitialized: boolean;
+  obrasCount: number;
   isAuthenticated: boolean;
   portalCloudConnected: boolean;
   tablesReady: boolean | null;
@@ -692,6 +705,17 @@ function loadInitialState(): PersistedState {
               whiteLabel: mergeWhiteLabelConfig(
                 DEFAULT_WHITE_LABEL_CONFIG,
                 parsed.appSettings?.whiteLabel
+                  ? {
+                      ...parsed.appSettings.whiteLabel,
+                      ...(parsed.appSettings.whiteLabel.brandName === 'ObraPro'
+                        ? { brandName: DEFAULT_WHITE_LABEL_CONFIG.brandName }
+                        : {}),
+                      ...(parsed.appSettings.whiteLabel.brandTagline === 'Gestão Executiva' ||
+                      parsed.appSettings.whiteLabel.brandTagline === 'Gestão de Obras'
+                        ? { brandTagline: DEFAULT_WHITE_LABEL_CONFIG.brandTagline }
+                        : {}),
+                    }
+                  : parsed.appSettings?.whiteLabel
               ),
             },
             pendingSyncObraFields:
@@ -883,7 +907,7 @@ function stripHeavyDataUri(val?: string): string {
 function sanitizeStateForLocalStorage(
   state: PersistedState,
   stripHeavyMedia = false,
-  stripPasswords = isSupabaseConfigured
+  stripPasswords = getSupabaseConfigInfo().configured
 ): PersistedState {
   if (!stripPasswords && !stripHeavyMedia) return state;
 
@@ -964,6 +988,7 @@ export function useObraStore() {
   const stateRef = useRef<PersistedState>(state);
   stateRef.current = state;
 
+  const [supabaseConfigVersion, setSupabaseConfigVersion] = useState<number>(0);
   const [supabaseUserId, setSupabaseUserId] = useState<string | null>(null);
   const [supabaseUserEmail, setSupabaseUserEmail] = useState<string | null>(null);
   const [portalCloudActive, setPortalCloudActive] = useState<boolean>(false);
@@ -979,6 +1004,12 @@ export function useObraStore() {
       : 0
   );
   const localMutationSeqRef = useRef<number>(localMutationSeq);
+
+  useEffect(() => {
+    return subscribeSupabaseConfigChange(() => {
+      setSupabaseConfigVersion((v) => v + 1);
+    });
+  }, []);
 
   const remoteHydratedRef = useRef<boolean>(false);
   const portalSessionTokenRef = useRef<string | null>(null);
@@ -1012,13 +1043,51 @@ export function useObraStore() {
     const res = await checkSupabaseHealth();
     setSupabaseHealth(res);
     healthRef.current = res;
-    if (res.error && !res.tablesReady) {
+    if (res.error && (!res.tablesReady || !res.authReachable)) {
       setSupabaseLastError(res.error);
     } else if (!res.error) {
       setSupabaseLastError(null);
     }
     return res;
   }, []);
+
+  const configureSupabaseConnection = useCallback(
+    async (
+      url: string,
+      anonKey: string
+    ): Promise<{ ok: boolean; error?: string; health?: SupabaseHealthResult }> => {
+      const saveRes = setRuntimeSupabaseConfig(url, anonKey);
+      if (!saveRes.ok) {
+        return { ok: false, error: saveRes.error || 'Credenciais inválidas.' };
+      }
+      portalSessionTokenRef.current = null;
+      authAccessTokenRef.current = null;
+      knownRemoteObraIdsRef.current.clear();
+      lastLocalSyncVersionRef.current = 0;
+      setSupabaseUserId(null);
+      setSupabaseUserEmail(null);
+      setPortalCloudActive(false);
+      setRealtimeConnected(false);
+      setSupabaseSyncState('idle');
+      const health = await refreshSupabaseHealth();
+      return { ok: true, health };
+    },
+    [refreshSupabaseHealth]
+  );
+
+  const clearSupabaseConnection = useCallback(async (): Promise<SupabaseHealthResult> => {
+    clearRuntimeSupabaseConfig();
+    portalSessionTokenRef.current = null;
+    authAccessTokenRef.current = null;
+    knownRemoteObraIdsRef.current.clear();
+    lastLocalSyncVersionRef.current = 0;
+    setSupabaseUserId(null);
+    setSupabaseUserEmail(null);
+    setPortalCloudActive(false);
+    setRealtimeConnected(false);
+    setSupabaseSyncState('idle');
+    return refreshSupabaseHealth();
+  }, [refreshSupabaseHealth]);
 
   const commitLocalState = useCallback(
     (
@@ -1061,8 +1130,9 @@ export function useObraStore() {
   );
 
   useEffect(() => {
+    const cfg = getSupabaseConfigInfo();
     const stripPasswords = Boolean(
-      isSupabaseConfigured && (portalCloudActive || supabaseHealth?.multiUserReady)
+      cfg.configured && (portalCloudActive || supabaseHealth?.multiUserReady)
     );
     try {
       window.localStorage.setItem(
@@ -1079,18 +1149,20 @@ export function useObraStore() {
         // Ignore if browser completely blocks storage
       }
     }
-  }, [state, portalCloudActive, supabaseHealth?.multiUserReady]);
+  }, [state, portalCloudActive, supabaseHealth?.multiUserReady, supabaseConfigVersion]);
 
-  // Hydrate existing Supabase Auth session, check schema health, and load workspace on mount
+  // Hydrate existing Supabase Auth session, check schema health, and load workspace on mount / config change
   useEffect(() => {
     let active = true;
-    const client = supabase;
+    const cfg = getSupabaseConfigInfo();
+    const client = getSupabaseClient();
+    const isInitialMountBoot = !remoteHydratedRef.current;
 
     const boot = async () => {
       const health = await refreshSupabaseHealth();
       if (!active) return;
 
-      if (!isSupabaseConfigured || !client) {
+      if (!cfg.configured || !client) {
         remoteHydratedRef.current = true;
         return;
       }
@@ -1226,7 +1298,7 @@ export function useObraStore() {
 
       // No Supabase Auth user on reload: if v2_multiuser is active and no in-memory portal token exists,
       // require fresh verified sign-in so edits never sit disconnected after reload/update.
-      if (health.multiUserReady && !portalSessionTokenRef.current) {
+      if (isInitialMountBoot && health.multiUserReady && !portalSessionTokenRef.current) {
         setState((prev) =>
           prev.loggedInRole
             ? { ...prev, loggedInRole: null, loggedInProjectId: null }
@@ -1260,7 +1332,7 @@ export function useObraStore() {
       active = false;
       subscription.subscription.unsubscribe();
     };
-  }, [refreshSupabaseHealth]);
+  }, [refreshSupabaseHealth, supabaseConfigVersion]);
 
   const flushDirtyToSupabase = useCallback(
     async (forceAll = false): Promise<SupabaseSyncResult> => {
@@ -1474,7 +1546,7 @@ export function useObraStore() {
 
   // Sync dirty mutations rapidly (250ms debounce)
   useEffect(() => {
-    if (!isSupabaseConfigured || !remoteHydratedRef.current || localMutationSeq === 0) return;
+    if (!getSupabaseConfigInfo().configured || !remoteHydratedRef.current || localMutationSeq === 0) return;
     if (!supabaseUserId && !portalSessionTokenRef.current) return;
 
     const timer = window.setTimeout(() => {
@@ -1482,12 +1554,12 @@ export function useObraStore() {
     }, 250);
 
     return () => window.clearTimeout(timer);
-  }, [localMutationSeq, supabaseUserId, portalCloudActive, flushDirtyToSupabase]);
+  }, [localMutationSeq, supabaseUserId, portalCloudActive, flushDirtyToSupabase, supabaseConfigVersion]);
 
   // Keepalive flush on tab hide / page refresh / unload so recent edits are never lost
   useEffect(() => {
     const handleFlushUnload = () => {
-      if (!isSupabaseConfigured || !healthRef.current?.multiUserReady) return;
+      if (!getSupabaseConfigInfo().configured || !healthRef.current?.multiUserReady) return;
       if (!supabaseUserId && !portalSessionTokenRef.current) return;
 
       const snapshot = stateRef.current;
@@ -1537,11 +1609,11 @@ export function useObraStore() {
       window.removeEventListener('beforeunload', handleFlushUnload);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [supabaseUserId]);
+  }, [supabaseUserId, supabaseConfigVersion]);
 
   // Real-time multi-user sync subscription (sync_events) + focus/20s lightweight fallback
   useEffect(() => {
-    if (!isSupabaseConfigured || !supabaseHealth?.multiUserReady) {
+    if (!getSupabaseConfigInfo().configured || !supabaseHealth?.multiUserReady) {
       setRealtimeConnected(false);
       return;
     }
@@ -1626,7 +1698,7 @@ export function useObraStore() {
       unsubscribe();
       setRealtimeConnected(false);
     };
-  }, [supabaseHealth?.multiUserReady, supabaseUserId, portalCloudActive, flushDirtyToSupabase]);
+  }, [supabaseHealth?.multiUserReady, supabaseUserId, portalCloudActive, flushDirtyToSupabase, supabaseConfigVersion]);
 
   const syncNowToSupabase = useCallback(async () => {
     const res = await flushDirtyToSupabase(true);
@@ -2125,7 +2197,8 @@ export function useObraStore() {
       const health = healthRef.current ?? (await refreshSupabaseHealth());
 
       // 0. If Supabase is configured and identifier is an email, try Supabase Auth for Gestor
-      if (isSupabaseConfigured && normalized.includes('@') && (!expectedRole || expectedRole === 'gestor')) {
+      const sbConfigured = getSupabaseConfigInfo().configured;
+      if (sbConfigured && normalized.includes('@') && (!expectedRole || expectedRole === 'gestor')) {
         const sbRes = await signInSupabaseEmail(identifier, password);
         if (sbRes.user) {
           const user = sbRes.user;
@@ -2191,6 +2264,7 @@ export function useObraStore() {
                   activeProjectId: curr.activeProjectId,
                   permissions: curr.permissions,
                   fornecedores: curr.fornecedores,
+                  classificados: curr.classificados,
                   readAlertIds: curr.readAlertIds,
                   gestorProfile: {
                     ...(curr.gestorProfile ?? DEFAULT_GESTOR_PROFILE),
@@ -2315,7 +2389,7 @@ export function useObraStore() {
       }
 
       // 1. Multi-user synchronized portal authentication via Supabase RPC (v2_multiuser)
-      if (isSupabaseConfigured && health.multiUserReady) {
+      if (sbConfigured && health.multiUserReady) {
         const needsGestorClaim = !health.workspaceInitialized || !health.hasGestorPassword;
         const curr = stateRef.current;
         const gAcc = curr.gestorAccount ?? DEFAULT_GESTOR_ACCOUNT;
@@ -2348,6 +2422,7 @@ export function useObraStore() {
                 activeProjectId: curr.activeProjectId,
                 permissions: curr.permissions,
                 fornecedores: curr.fornecedores,
+                classificados: curr.classificados,
                 readAlertIds: curr.readAlertIds,
                 gestorProfile: gProf,
                 appSettings: curr.appSettings ?? DEFAULT_APP_SETTINGS,
@@ -2416,6 +2491,7 @@ export function useObraStore() {
                 activeProjectId: curr.activeProjectId,
                 permissions: curr.permissions,
                 fornecedores: curr.fornecedores,
+                classificados: curr.classificados,
                 readAlertIds: curr.readAlertIds,
                 gestorProfile: gProf,
                 appSettings: curr.appSettings ?? DEFAULT_APP_SETTINGS,
@@ -2594,10 +2670,10 @@ export function useObraStore() {
       email: string,
       password: string
     ): Promise<{ ok: boolean; needsEmailConfirm?: boolean; error?: string }> => {
-      if (!isSupabaseConfigured) {
+      if (!getSupabaseConfigInfo().configured) {
         return {
           ok: false,
-          error: 'Configure VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY no arquivo .env para criar contas.',
+          error: 'Configure a URL e Chave Anon do Supabase (na Área do Programador ou arquivo .env) para criar contas.',
         };
       }
       if (!email.trim() || password.length < 6) {
@@ -2653,6 +2729,7 @@ export function useObraStore() {
                 activeProjectId: curr.activeProjectId,
                 permissions: curr.permissions,
                 fornecedores: curr.fornecedores,
+                classificados: curr.classificados,
                 readAlertIds: curr.readAlertIds,
                 gestorProfile: {
                   ...(curr.gestorProfile ?? DEFAULT_GESTOR_PROFILE),
@@ -2707,7 +2784,7 @@ export function useObraStore() {
 
   const logout = useCallback(async () => {
     if (
-      isSupabaseConfigured &&
+      getSupabaseConfigInfo().configured &&
       (dirtyWorkspaceRef.current || dirtyObraIdsRef.current.size > 0) &&
       (supabaseUserId || portalSessionTokenRef.current)
     ) {
@@ -4438,7 +4515,7 @@ export function useObraStore() {
     const prefs = activeProject.pushPreferences;
 
     if (
-      isSupabaseConfigured &&
+      getSupabaseConfigInfo().configured &&
       currentRole === 'gestor' &&
       supabaseHealth &&
       (!supabaseHealth.tablesReady || !supabaseHealth.multiUserReady)
@@ -4560,11 +4637,18 @@ export function useObraStore() {
     return alerts;
   }, [activeProject, state.readAlertIds, currentRole, supabaseHealth]);
 
-  const supabaseStatus: SupabaseCloudStatus = useMemo(
-    () => ({
-      configured: isSupabaseConfigured,
-      url: configuredSupabaseUrl,
+  const supabaseStatus: SupabaseCloudStatus = useMemo(() => {
+    const cfg = getSupabaseConfigInfo();
+    return {
+      configured: cfg.configured,
+      source: cfg.source,
+      hasEnvConfig: cfg.hasEnvConfig,
+      hasRuntimeOverride: cfg.hasRuntimeOverride,
+      url: cfg.url,
       userEmail: supabaseUserEmail,
+      authReachable: supabaseHealth?.authReachable ?? false,
+      workspaceInitialized: supabaseHealth?.workspaceInitialized ?? false,
+      obrasCount: supabaseHealth?.obrasCount ?? 0,
       isAuthenticated: Boolean(supabaseUserId),
       portalCloudConnected: Boolean(supabaseUserId || portalCloudActive),
       tablesReady: supabaseHealth ? supabaseHealth.tablesReady : null,
@@ -4574,18 +4658,18 @@ export function useObraStore() {
       syncState: supabaseSyncState,
       lastSyncAt: supabaseLastSyncAt,
       lastError: supabaseLastError,
-    }),
-    [
-      supabaseUserEmail,
-      supabaseUserId,
-      portalCloudActive,
-      realtimeConnected,
-      supabaseHealth,
-      supabaseSyncState,
-      supabaseLastSyncAt,
-      supabaseLastError,
-    ]
-  );
+    };
+  }, [
+    supabaseConfigVersion,
+    supabaseUserEmail,
+    supabaseUserId,
+    portalCloudActive,
+    realtimeConnected,
+    supabaseHealth,
+    supabaseSyncState,
+    supabaseLastSyncAt,
+    supabaseLastError,
+  ]);
 
   return {
     projects: visibleProjects,
@@ -4610,6 +4694,8 @@ export function useObraStore() {
     criticalAlerts,
     supabaseStatus,
     refreshSupabaseHealth,
+    configureSupabaseConnection,
+    clearSupabaseConnection,
     syncNowToSupabase,
     hasPermission,
     login,

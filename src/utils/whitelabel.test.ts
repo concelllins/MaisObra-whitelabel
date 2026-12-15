@@ -85,6 +85,9 @@ test('serializeWhiteLabelKit and parseWhiteLabelKit roundtrip valid kits and rej
 });
 
 test('buildBrandFaviconDataUrl uses custom logoDataUrl or generates dynamic SVG data URI', () => {
+  assert.equal(DEFAULT_WHITE_LABEL_CONFIG.brandName, 'MaisObra');
+  assert.equal(DEFAULT_WHITE_LABEL_CONFIG.brandTagline, 'Gestão de Obra');
+
   const withLogo = mergeWhiteLabelConfig(DEFAULT_WHITE_LABEL_CONFIG, {
     logoDataUrl: 'data:image/png;base64,AAAA',
   });
@@ -96,5 +99,7 @@ test('buildBrandFaviconDataUrl uses custom logoDataUrl or generates dynamic SVG 
   });
   const favicon = buildBrandFaviconDataUrl(withoutLogo);
   assert.ok(favicon.startsWith('data:image/svg+xml'));
-  assert.ok(decodeURIComponent(favicon).includes('#047857'));
+  const decoded = decodeURIComponent(favicon);
+  assert.ok(decoded.includes('#047857'));
+  assert.ok(decoded.includes('#fbbf24'));
 });

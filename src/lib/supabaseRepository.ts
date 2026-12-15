@@ -1,11 +1,7 @@
 import type { User } from '@supabase/supabase-js';
 import schemaSql from '../../supabase/schema.sql?raw';
-import {
-  configuredSupabaseAnonKey,
-  configuredSupabaseUrl,
-  isSupabaseConfigured,
-  supabase,
-} from './supabase';
+import { getSupabaseClient, getSupabaseConfigInfo } from './supabase';
+import type { SupabaseConfigSource } from '../utils/supabaseConnection';
 import {
   AppSettings,
   AuthAccount,
@@ -23,6 +19,7 @@ export type SupabaseSchemaVersion = 'v2_multiuser' | 'v1_legacy' | 'missing';
 
 export interface SupabaseHealthResult {
   configured: boolean;
+  source: SupabaseConfigSource;
   url: string;
   authReachable: boolean;
   tablesReady: boolean;
@@ -110,6 +107,11 @@ function isRlsProtectedError(error: { code?: string; message?: string } | null |
   return error.code === '42501' || /permission denied/i.test(error.message || '');
 }
 
+function isInvalidApiKeyError(error: { code?: string; message?: string } | null | undefined): boolean {
+  if (!error) return false;
+  return /invalid api key/i.test(error.message || '') || /unauthorized/i.test(error.message || '');
+}
+
 function normalizeSnapshot(raw: unknown): RemoteWorkspaceSnapshot | undefined {
   if (!raw || typeof raw !== 'object') return undefined;
   const obj = raw as Record<string, unknown>;
@@ -140,10 +142,14 @@ function normalizeSnapshot(raw: unknown): RemoteWorkspaceSnapshot | undefined {
 }
 
 export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const cfg = getSupabaseConfigInfo();
+  const client = getSupabaseClient();
+
+  if (!cfg.configured || !client) {
     return {
       configured: false,
-      url: configuredSupabaseUrl,
+      source: cfg.source,
+      url: cfg.url,
       authReachable: false,
       tablesReady: false,
       multiUserReady: false,
@@ -152,14 +158,14 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
       hasGestorPassword: false,
       obrasCount: 0,
       missingTables: ['workspace_state', 'obras'],
-      error: 'Variáveis VITE_SUPABASE_URL e VITE_SUPABASE_ANON_KEY não configuradas.',
+      error: 'Informe a URL e a chave pública (anon) do Supabase ou configure o arquivo .env.',
     };
   }
 
   try {
     const [sessionRes, rpcRes] = await Promise.all([
-      supabase.auth.getSession(),
-      supabase.rpc('maisobra_health_check'),
+      client.auth.getSession(),
+      client.rpc('maisobra_health_check'),
     ]);
 
     if (!rpcRes.error && rpcRes.data && typeof rpcRes.data === 'object') {
@@ -173,7 +179,8 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
       };
       return {
         configured: true,
-        url: configuredSupabaseUrl,
+        source: cfg.source,
+        url: cfg.url,
         authReachable: !sessionRes.error,
         tablesReady: true,
         multiUserReady: true,
@@ -186,10 +193,27 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
       };
     }
 
+    if (isInvalidApiKeyError(rpcRes.error)) {
+      return {
+        configured: true,
+        source: cfg.source,
+        url: cfg.url,
+        authReachable: false,
+        tablesReady: false,
+        multiUserReady: false,
+        schemaVersion: 'missing',
+        workspaceInitialized: false,
+        hasGestorPassword: false,
+        obrasCount: 0,
+        missingTables: [],
+        error: 'Chave pública (anon) recusada pelo Supabase. Verifique se copiou a chave correta deste projeto.',
+      };
+    }
+
     // Fallback check for v1 legacy tables
     const [wsRes, obrasRes] = await Promise.all([
-      supabase.from('workspace_state').select('owner_id', { head: true, count: 'exact' }),
-      supabase.from('obras').select('id', { head: true, count: 'exact' }),
+      client.from('workspace_state').select('owner_id', { head: true, count: 'exact' }),
+      client.from('obras').select('id', { head: true, count: 'exact' }),
     ]);
 
     const missingTables: string[] = [];
@@ -199,6 +223,28 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
     const schemaVersion: SupabaseSchemaVersion =
       missingTables.length === 0 ? 'v1_legacy' : 'missing';
 
+    const transportError =
+      (wsRes.error && /failed to fetch|networkerror|fetch/i.test(wsRes.error.message || '') && wsRes.error.message) ||
+      (rpcRes.error && /failed to fetch|networkerror|fetch/i.test(rpcRes.error.message || '') && rpcRes.error.message) ||
+      '';
+
+    if (transportError) {
+      return {
+        configured: true,
+        source: cfg.source,
+        url: cfg.url,
+        authReachable: false,
+        tablesReady: false,
+        multiUserReady: false,
+        schemaVersion: 'missing',
+        workspaceInitialized: false,
+        hasGestorPassword: false,
+        obrasCount: 0,
+        missingTables: ['workspace_state', 'obras'],
+        error: `Não foi possível alcançar ${cfg.url}. Confirme se o projeto Supabase está ativo e a URL está correta.`,
+      };
+    }
+
     const otherError =
       (!isMissingTableError(wsRes.error) && !isRlsProtectedError(wsRes.error) && wsRes.error?.message) ||
       (!isMissingTableError(obrasRes.error) && !isRlsProtectedError(obrasRes.error) && obrasRes.error?.message) ||
@@ -207,7 +253,8 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
 
     return {
       configured: true,
-      url: configuredSupabaseUrl,
+      source: cfg.source,
+      url: cfg.url,
       authReachable: !sessionRes.error,
       tablesReady: missingTables.length === 0,
       multiUserReady: false,
@@ -226,7 +273,8 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
   } catch (err) {
     return {
       configured: true,
-      url: configuredSupabaseUrl,
+      source: cfg.source,
+      url: cfg.url,
       authReachable: false,
       tablesReady: false,
       multiUserReady: false,
@@ -241,8 +289,9 @@ export async function checkSupabaseHealth(): Promise<SupabaseHealthResult> {
 }
 
 export async function getCurrentSupabaseUser(): Promise<User | null> {
-  if (!isSupabaseConfigured || !supabase) return null;
-  const { data, error } = await supabase.auth.getSession();
+  const client = getSupabaseClient();
+  if (!client) return null;
+  const { data, error } = await client.auth.getSession();
   if (error) return null;
   return data.session?.user ?? null;
 }
@@ -251,10 +300,11 @@ export async function signInSupabaseEmail(
   email: string,
   password: string
 ): Promise<{ user: User | null; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) {
-    return { user: null, error: 'Supabase não configurado no .env.' };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { user: null, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.auth.signInWithPassword({
+  const { data, error } = await client.auth.signInWithPassword({
     email: email.trim(),
     password,
   });
@@ -269,10 +319,11 @@ export async function signUpSupabaseEmail(
   password: string,
   fullName?: string
 ): Promise<{ user: User | null; needsEmailConfirm?: boolean; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) {
-    return { user: null, error: 'Supabase não configurado no .env.' };
+  const client = getSupabaseClient();
+  if (!client) {
+    return { user: null, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.auth.signUp({
+  const { data, error } = await client.auth.signUp({
     email: email.trim(),
     password,
     options: fullName ? { data: { full_name: fullName.trim() } } : undefined,
@@ -285,17 +336,19 @@ export async function signUpSupabaseEmail(
 }
 
 export async function signOutSupabase(): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
-  await supabase.auth.signOut();
+  const client = getSupabaseClient();
+  if (!client) return;
+  await client.auth.signOut();
 }
 
 export async function updateSupabaseUserPassword(
   newPassword: string
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) return { ok: true };
+  const client = getSupabaseClient();
+  if (!client) return { ok: true };
   const user = await getCurrentSupabaseUser();
   if (!user) return { ok: true };
-  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  const { error } = await client.auth.updateUser({ password: newPassword });
   if (error) return { ok: false, error: error.message };
   return { ok: true };
 }
@@ -318,10 +371,11 @@ export async function claimInitialWorkspaceInSupabase(
     appSettings: AppSettings;
   }
 ): Promise<PortalAuthResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.rpc('maisobra_claim_initial_workspace', {
+  const { data, error } = await client.rpc('maisobra_claim_initial_workspace', {
     p_username: username,
     p_password: password,
     p_initial_obra: initialObras[0] ?? null,
@@ -350,10 +404,11 @@ export async function portalLoginInSupabase(
   password: string,
   expectedRole?: UserRole
 ): Promise<PortalAuthResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.rpc('maisobra_portal_login', {
+  const { data, error } = await client.rpc('maisobra_portal_login', {
     p_identifier: identifier,
     p_password: password,
     p_expected_role: expectedRole ?? null,
@@ -376,17 +431,19 @@ export async function portalLoginInSupabase(
 }
 
 export async function portalLogoutInSupabase(sessionToken: string | null): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || !sessionToken) return;
-  await supabase.rpc('maisobra_portal_logout', { p_session_token: sessionToken });
+  const client = getSupabaseClient();
+  if (!client || !sessionToken) return;
+  await client.rpc('maisobra_portal_logout', { p_session_token: sessionToken });
 }
 
 export async function fetchPortalSnapshotFromSupabase(
   sessionToken: string | null
 ): Promise<PortalAuthResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.rpc('maisobra_fetch_portal_snapshot', {
+  const { data, error } = await client.rpc('maisobra_fetch_portal_snapshot', {
     p_session_token: sessionToken ?? null,
   });
   if (error) {
@@ -407,8 +464,9 @@ export async function fetchPortalSnapshotFromSupabase(
 export async function linkAuthOwnerInSupabase(
   sessionToken: string | null
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) return { ok: false, error: 'Supabase não configurado.' };
-  const { data, error } = await supabase.rpc('maisobra_link_auth_owner', {
+  const client = getSupabaseClient();
+  if (!client) return { ok: false, error: 'Supabase não configurado.' };
+  const { data, error } = await client.rpc('maisobra_link_auth_owner', {
     p_session_token: sessionToken ?? null,
   });
   if (error) return { ok: false, error: error.message };
@@ -429,10 +487,11 @@ export async function saveWorkspaceToSupabase(
     appSettings?: AppSettings;
   }
 ): Promise<SupabaseSyncResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.rpc('maisobra_save_workspace', {
+  const { data, error } = await client.rpc('maisobra_save_workspace', {
     p_session_token: sessionToken ?? null,
     p_payload: payload,
   });
@@ -455,14 +514,15 @@ export async function saveObraToSupabase(
   changedKeys?: string[],
   allowPartialPayload = false
 ): Promise<SupabaseSyncResult> {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
   const usePartial =
     allowPartialPayload &&
     Boolean(changedKeys && changedKeys.length > 0 && !changedKeys.includes('__all__'));
   const obraPayload = buildObraPayload(obra, changedKeys, usePartial);
-  const { data, error } = await supabase.rpc('maisobra_save_obra', {
+  const { data, error } = await client.rpc('maisobra_save_obra', {
     p_session_token: sessionToken ?? null,
     p_obra: obraPayload,
     p_changed_keys: usePartial && changedKeys ? changedKeys : null,
@@ -484,10 +544,11 @@ export async function deleteObraViaRpcFromSupabase(
   sessionToken: string | null,
   obraId: string
 ): Promise<SupabaseSyncResult> {
-  if (!isSupabaseConfigured || !supabase || !obraId) {
+  const client = getSupabaseClient();
+  if (!client || !obraId) {
     return { ok: false, error: 'Supabase não configurado.' };
   }
-  const { data, error } = await supabase.rpc('maisobra_delete_obra', {
+  const { data, error } = await client.rpc('maisobra_delete_obra', {
     p_session_token: sessionToken ?? null,
     p_obra_id: obraId,
   });
@@ -503,8 +564,9 @@ export async function changeOwnPasswordInSupabase(
   currentPassword: string,
   newPassword: string
 ): Promise<{ ok: boolean; error?: string }> {
-  if (!isSupabaseConfigured || !supabase) return { ok: true };
-  const { data, error } = await supabase.rpc('maisobra_change_own_password', {
+  const client = getSupabaseClient();
+  if (!client) return { ok: true };
+  const { data, error } = await client.rpc('maisobra_change_own_password', {
     p_session_token: sessionToken ?? null,
     p_current_password: currentPassword,
     p_new_password: newPassword,
@@ -521,7 +583,8 @@ export function flushObraKeepaliveToSupabase(
   changedKeys?: string[],
   allowPartialPayload = false
 ): void {
-  if (!isSupabaseConfigured || !configuredSupabaseUrl || !configuredSupabaseAnonKey) return;
+  const cfg = getSupabaseConfigInfo();
+  if (!cfg.configured || !cfg.url || !cfg.anonKey) return;
   try {
     const usePartial =
       allowPartialPayload &&
@@ -532,13 +595,13 @@ export function flushObraKeepaliveToSupabase(
       p_obra: obraPayload,
       p_changed_keys: usePartial && changedKeys ? changedKeys : null,
     });
-    void fetch(`${configuredSupabaseUrl}/rest/v1/rpc/maisobra_save_obra`, {
+    void fetch(`${cfg.url}/rest/v1/rpc/maisobra_save_obra`, {
       method: 'POST',
       keepalive: bodyStr.length <= 60000,
       headers: {
         'Content-Type': 'application/json',
-        apikey: configuredSupabaseAnonKey,
-        Authorization: `Bearer ${authAccessToken || configuredSupabaseAnonKey}`,
+        apikey: cfg.anonKey,
+        Authorization: `Bearer ${authAccessToken || cfg.anonKey}`,
       },
       body: bodyStr,
     }).catch(() => {});
@@ -561,19 +624,20 @@ export function flushWorkspaceKeepaliveToSupabase(
     appSettings?: AppSettings;
   }
 ): void {
-  if (!isSupabaseConfigured || !configuredSupabaseUrl || !configuredSupabaseAnonKey) return;
+  const cfg = getSupabaseConfigInfo();
+  if (!cfg.configured || !cfg.url || !cfg.anonKey) return;
   try {
     const bodyStr = JSON.stringify({
       p_session_token: sessionToken ?? null,
       p_payload: payload,
     });
-    void fetch(`${configuredSupabaseUrl}/rest/v1/rpc/maisobra_save_workspace`, {
+    void fetch(`${cfg.url}/rest/v1/rpc/maisobra_save_workspace`, {
       method: 'POST',
       keepalive: bodyStr.length <= 60000,
       headers: {
         'Content-Type': 'application/json',
-        apikey: configuredSupabaseAnonKey,
-        Authorization: `Bearer ${authAccessToken || configuredSupabaseAnonKey}`,
+        apikey: cfg.anonKey,
+        Authorization: `Bearer ${authAccessToken || cfg.anonKey}`,
       },
       body: bodyStr,
     }).catch(() => {});
@@ -591,13 +655,13 @@ export function subscribeWorkspaceRealtime(
   }) => void,
   onStatusChange?: (connected: boolean) => void
 ): () => void {
-  if (!isSupabaseConfigured || !supabase) {
+  const client = getSupabaseClient();
+  if (!client) {
     return () => {};
   }
 
-  const client = supabase;
   const channel = client
-    .channel('maisobra_sync_events_channel')
+    .channel(`maisobra_sync_events_channel_${Date.now()}`)
     .on(
       'postgres_changes',
       {
@@ -637,17 +701,18 @@ export function subscribeWorkspaceRealtime(
 export async function fetchWorkspaceFromSupabase(
   ownerId: string
 ): Promise<RemoteWorkspaceSnapshot | null> {
-  if (!isSupabaseConfigured || !supabase || !ownerId) return null;
+  const client = getSupabaseClient();
+  if (!client || !ownerId) return null;
 
   const [wsRes, obrasRes] = await Promise.all([
-    supabase
+    client
       .from('workspace_state')
       .select(
         'active_project_id, permissions, fornecedores, classificados, read_alert_ids, gestor_profile, gestor_account, app_settings'
       )
       .eq('owner_id', ownerId)
       .maybeSingle(),
-    supabase
+    client
       .from('obras')
       .select('id, nome, arquivada, data')
       .eq('owner_id', ownerId)
@@ -696,7 +761,8 @@ export async function syncWorkspaceToSupabase(
     appSettings: AppSettings;
   }
 ): Promise<SupabaseSyncResult> {
-  if (!isSupabaseConfigured || !supabase || !ownerId) {
+  const client = getSupabaseClient();
+  if (!client || !ownerId) {
     return { ok: false, error: 'Sessão Supabase não iniciada.' };
   }
 
@@ -705,7 +771,7 @@ export async function syncWorkspaceToSupabase(
     password: '',
   };
 
-  const wsRes = await supabase.from('workspace_state').upsert(
+  const wsRes = await client.from('workspace_state').upsert(
     {
       owner_id: ownerId,
       active_project_id: payload.activeProjectId,
@@ -741,7 +807,7 @@ export async function syncWorkspaceToSupabase(
       data: proj,
       updated_at: new Date().toISOString(),
     }));
-    const obrasRes = await supabase.from('obras').upsert(obraRows, { onConflict: 'id' });
+    const obrasRes = await client.from('obras').upsert(obraRows, { onConflict: 'id' });
     if (obrasRes.error) {
       const missing = isMissingTableError(obrasRes.error);
       return {
@@ -758,6 +824,7 @@ export async function syncWorkspaceToSupabase(
 }
 
 export async function deleteObraFromSupabase(ownerId: string, obraId: string): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || !ownerId || !obraId) return;
-  await supabase.from('obras').delete().eq('id', obraId).eq('owner_id', ownerId);
+  const client = getSupabaseClient();
+  if (!client || !ownerId || !obraId) return;
+  await client.from('obras').delete().eq('id', obraId).eq('owner_id', ownerId);
 }

@@ -51,7 +51,7 @@ import { ClassificadosView } from './components/ClassificadosView';
 import { ConfiguracoesView } from './components/ConfiguracoesView';
 import { VisitantePortalView } from './components/VisitantePortalView';
 import { LoginView } from './components/LoginView';
-import { BrandMark } from './components/BrandMark';
+import { BrandLockup, BrandMark } from './components/BrandMark';
 import { ProjectModal } from './components/ProjectModal';
 import { WhatsAppModal } from './components/WhatsAppModal';
 import { GaleriaObraModal } from './components/GaleriaObraModal';
@@ -115,7 +115,7 @@ export function App() {
   );
 
   useEffect(() => {
-    const titleBrand = wl.brandName?.trim() || 'ObraPro';
+    const titleBrand = wl.brandName?.trim() || 'MaisObra';
     const titleTagline = wl.brandTagline?.trim();
     document.title = titleTagline ? `${titleBrand} — ${titleTagline}` : titleBrand;
 
@@ -616,6 +616,8 @@ export function App() {
             deviceProfile={deviceProfile}
             supabaseStatus={store.supabaseStatus}
             onTestSupabase={store.refreshSupabaseHealth}
+            onConfigureSupabase={store.configureSupabaseConnection}
+            onClearSupabaseConfig={store.clearSupabaseConnection}
             onSyncSupabaseNow={store.syncNowToSupabase}
             onSupabaseLogin={store.login}
             onSupabaseRegister={store.registerSupabaseAccount}
@@ -756,26 +758,24 @@ export function App() {
         <div className={`${compact ? 'p-2.5' : 'p-4'} space-y-4 overflow-y-auto`}>
           {/* Brand + Minimize / Expand Toggle */}
           <div className={`flex items-center ${compact ? 'flex-col gap-2.5' : 'justify-between px-1'} pt-1`}>
-            <div className="flex items-center gap-2.5 min-w-0">
+            {compact ? (
               <BrandMark
                 className="h-8 w-8 shrink-0"
                 logoDataUrl={wl.logoDataUrl}
                 logoMarkStyle={wl.logoMarkStyle}
                 brandName={wl.brandName}
               />
-              {!compact && (
-                <div className="leading-none min-w-0">
-                  <span className="font-display text-[15px] font-extrabold tracking-tight text-white truncate block">
-                    {wl.brandName}
-                  </span>
-                  {wl.brandTagline && (
-                    <span className="text-[10px] font-medium text-slate-300 tracking-wide truncate block mt-0.5">
-                      {wl.brandTagline}
-                    </span>
-                  )}
-                </div>
-              )}
-            </div>
+            ) : (
+              <BrandLockup
+                brandName={wl.brandName}
+                brandTagline={wl.brandTagline}
+                logoDataUrl={wl.logoDataUrl}
+                logoMarkStyle={wl.logoMarkStyle}
+                tone="light"
+                size="sm"
+                showTagline
+              />
+            )}
 
             {!inDrawer && resolvedLayout !== 'compact' && (
               <button
@@ -1229,17 +1229,23 @@ export function App() {
                     effectiveDevice === 'mobile' ? 'hidden min-[360px]:inline-flex' : 'inline-flex'
                   }`}
                 >
-                  <BrandMark
-                    className="h-7 w-7 shrink-0"
-                    logoDataUrl={wl.logoDataUrl}
-                    logoMarkStyle={wl.logoMarkStyle}
-                    brandName={wl.brandName}
-                    inverted
-                  />
-                  {effectiveDevice !== 'mobile' && (
-                    <span className="font-display text-lg font-extrabold tracking-tight text-white whitespace-nowrap">
-                      {wl.brandName}
-                    </span>
+                  {effectiveDevice === 'mobile' ? (
+                    <BrandMark
+                      className="h-7 w-7 shrink-0"
+                      logoDataUrl={wl.logoDataUrl}
+                      logoMarkStyle={wl.logoMarkStyle}
+                      brandName={wl.brandName}
+                      inverted
+                    />
+                  ) : (
+                    <BrandLockup
+                      brandName={wl.brandName}
+                      logoDataUrl={wl.logoDataUrl}
+                      logoMarkStyle={wl.logoMarkStyle}
+                      tone="light"
+                      size="md"
+                      inverted
+                    />
                   )}
                 </div>
               )}

@@ -26,7 +26,7 @@ import {
   serializeWhiteLabelKit,
   WHITE_LABEL_PRESETS,
 } from '../utils/whitelabel';
-import { BrandMark } from './BrandMark';
+import { BrandLockup, BrandMark } from './BrandMark';
 
 interface WhiteLabelStudioSectionProps {
   whiteLabel: WhiteLabelConfig;
@@ -306,25 +306,22 @@ export const WhiteLabelStudioSection: React.FC<WhiteLabelStudioSectionProps> = (
         className="rounded-2xl border border-slate-800 p-4 sm:p-5 text-white flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between shadow-sm"
         style={{ backgroundColor: previewRail }}
       >
-        <div className="flex items-center gap-3.5 min-w-0">
-          <BrandMark
-            className="h-11 w-11 shrink-0"
+        <div className="space-y-1.5 min-w-0">
+          <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
+            Pré-visualização em tempo real
+          </p>
+          <BrandLockup
+            brandName={whiteLabel.brandName || 'MaisObra'}
+            brandTagline={
+              (whiteLabel.brandTagline || 'Gestão de Obra') +
+              (whiteLabel.domainLabel?.trim() ? ` · ${whiteLabel.domainLabel.trim()}` : '')
+            }
             logoDataUrl={whiteLabel.logoDataUrl}
             logoMarkStyle={whiteLabel.logoMarkStyle}
-            brandName={whiteLabel.brandName}
+            tone="light"
+            size="lg"
+            showTagline
           />
-          <div className="min-w-0">
-            <p className="text-[10px] font-semibold uppercase tracking-wider text-slate-300">
-              Pré-visualização em tempo real
-            </p>
-            <p className="font-display text-lg font-extrabold tracking-tight text-white truncate">
-              {whiteLabel.brandName || 'Sua Marca'}
-            </p>
-            <p className="text-xs text-slate-300 truncate">
-              {whiteLabel.brandTagline || 'Gestão Executiva'}
-              {whiteLabel.domainLabel?.trim() ? ` · ${whiteLabel.domainLabel.trim()}` : ''}
-            </p>
-          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 shrink-0">

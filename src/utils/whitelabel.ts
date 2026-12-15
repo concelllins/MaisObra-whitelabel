@@ -75,8 +75,8 @@ export const DEFAULT_ENABLED_MODULES: WhiteLabelModules = {
 };
 
 export function buildDefaultWhiteLabelConfig(): WhiteLabelConfig {
-  const brandName = readEnv('VITE_WL_BRAND_NAME') || 'ObraPro';
-  const brandTagline = readEnv('VITE_WL_TAGLINE') || 'Gestão Executiva';
+  const brandName = readEnv('VITE_WL_BRAND_NAME') || 'MaisObra';
+  const brandTagline = readEnv('VITE_WL_TAGLINE') || 'Gestão de Obra';
   const logoDataUrl = readEnv('VITE_WL_LOGO_URL');
   const customPrimaryColor = normalizeHexColor(readEnv('VITE_WL_PRIMARY_COLOR')) || '';
   const customRailColor = normalizeHexColor(readEnv('VITE_WL_RAIL_COLOR')) || '';
@@ -306,6 +306,6 @@ export function buildBrandFaviconDataUrl(config: WhiteLabelConfig): string {
     return config.logoDataUrl;
   }
   const fill = normalizeHexColor(config.customPrimaryColor) || '#1d4ed8';
-  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="${fill}"/><path d="M8.5 23V12.5L16 8.5L23.5 12.5V23" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M13 23V16.5H19V23" stroke="#fff" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" fill="none"/></svg>`;
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 36 36"><rect width="36" height="36" rx="8.5" fill="${fill}"/><path d="M9.5 27V16.2L18 9.2L26.5 16.2V27H9.5Z" stroke="#fff" stroke-width="2.3" stroke-linecap="round" stroke-linejoin="round" fill="none"/><path d="M15.4 27V21C15.4 19.6 16.5 18.5 18 18.5C19.5 18.5 20.6 19.6 20.6 21V27" stroke="#fbbf24" stroke-width="2.1" stroke-linecap="round" fill="none"/></svg>`;
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
